@@ -22,6 +22,8 @@ You need a value like `HOST:3336` (TCP). This is **not** an `http://` URL.
 
 Copy **the whole block** (URL is inline — no `$BASE` to set first).
 
+The `.sha256` files name the binary **in the current directory** (not `/tmp/...`). Run the curls and `shasum`/`sha256sum` in the same folder.
+
 **macOS Intel (or Rosetta):**
 
 ```bash
