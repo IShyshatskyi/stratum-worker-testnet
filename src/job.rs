@@ -270,37 +270,33 @@ impl Job {
         hex::encode(self.target)
     }
 
-    /// Pool-style difficulty scalar for logs: `max_target / share_target`
-    /// with the testnet-stress / CPU ceiling `max_target = 2^240`
-    /// (`[0, 1, 0, …]`). Matches `calculate_difficulty_with_max_target` on
-    /// that ceiling — not Bitcoin's `2^256/target` display. Distinct from
-    /// `header_bits` (chain work / rBits on the 80-byte header).
-    pub fn share_difficulty(&self) -> u64 {
-        difficulty_vs_2_240(&self.target)
+    /// Pool-style difficulty scalar for logs: `⌊max_target / share_target⌋`
+    /// against the network's real ceiling (genesis `beacon.max_target`, see
+    /// [`MaxTarget`]) — the inverse of Kameniar's
+    /// `pool_target_from_difficulty` (`target = max_target / D`). Not
+    /// Bitcoin's `2^256/target` display. Distinct from `header_bits` (chain
+    /// work / rBits on the 80-byte header). Display only: the PoW search
+    /// compares hashes against the raw `target` bytes, never this scalar.
+    pub fn share_difficulty(&self, max_target: &MaxTarget) -> u64 {
+        difficulty_vs_max_target(&self.target, max_target.as_bytes())
     }
 }
 
-/// testnet-stress `GENESIS_MAX_TARGET` / CPU worker ceiling: `2^240`.
-pub(crate) const MAX_TARGET_2_240: [u8; 32] = {
-    let mut m = [0u8; 32];
-    m[1] = 1;
-    m
-};
-
-/// `⌊2^240 / target⌋`, saturating to `u64::MAX`, minimum 1 when target ≥ max.
-pub fn difficulty_vs_2_240(target: &[u8; 32]) -> u64 {
+/// `⌊max_target / target⌋`, saturating to `u64::MAX`, minimum 1 when
+/// target ≥ max_target. Both values are big-endian u256.
+pub fn difficulty_vs_max_target(target: &[u8; 32], max_target: &[u8; 32]) -> u64 {
     if target.iter().all(|&b| b == 0) {
         return u64::MAX;
     }
-    if target.as_slice() >= MAX_TARGET_2_240.as_slice() {
+    if target.as_slice() >= max_target.as_slice() {
         return 1;
     }
-    // Binary search q in 1..=u64::MAX such that q * target <= 2^240.
+    // Binary search q in 1..=u64::MAX such that q * target <= max_target.
     let mut lo = 1u64;
     let mut hi = u64::MAX;
     while lo < hi {
         let mid = lo + (hi - lo + 1) / 2;
-        if mul_u256_u64_le(target, mid, &MAX_TARGET_2_240) {
+        if mul_u256_u64_le(target, mid, max_target) {
             lo = mid;
         } else {
             hi = mid - 1;
@@ -324,9 +320,126 @@ fn mul_u256_u64_le(den: &[u8; 32], factor: u64, num: &[u8; 32]) -> bool {
     out.as_slice() <= num.as_slice()
 }
 
+/// Network PoW ceiling: the chain's genesis `beacon.max_target`, the same
+/// value Kameniar divides by when it turns a scalar difficulty into the
+/// 256-bit share target it sends (`pool_target_from_difficulty`:
+/// `target = max_target / D`). The pool does not put this value on the wire
+/// (the SV2 `SetTarget.max_target` / `OpenChannel.Success.target` fields
+/// carry the per-channel *share* target, not the network ceiling), so the
+/// worker is told it via the `MAX_TARGET` env var (`252`, `2^252`, or 64 hex
+/// chars). Display only: the PoW search compares hashes against the pool's
+/// raw 256-bit target and never uses this value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaxTarget([u8; 32]);
+
+impl MaxTarget {
+    /// `GENESIS_MAX_TARGET_CPU` / devnet on main (2^244, owner, Nov 18 2026).
+    pub const DEFAULT_LOG2: u32 = 244;
+
+    /// `2^log2` as a big-endian u256. `log2` must be in `1..=255`.
+    pub fn pow2(log2: u32) -> anyhow::Result<Self> {
+        if !(1..=255).contains(&log2) {
+            anyhow::bail!("max_target exponent must be in 1..=255, got {log2}");
+        }
+        let bit = log2 as usize;
+        let mut b = [0u8; 32];
+        b[31 - bit / 8] = 1u8 << (bit % 8);
+        Ok(Self(b))
+    }
+
+    /// Parse `252`, `2^252`, or a 64-hex-char big-endian u256 (optional `0x`).
+    pub fn parse(s: &str) -> anyhow::Result<Self> {
+        let s = s.trim();
+        if let Some(exp) = s.strip_prefix("2^") {
+            let n: u32 = exp
+                .trim()
+                .parse()
+                .map_err(|e| anyhow::anyhow!("parse max_target exponent {exp:?}: {e}"))?;
+            return Self::pow2(n);
+        }
+        let hex_str = s.strip_prefix("0x").unwrap_or(s);
+        if hex_str.len() == 64 {
+            let v = hex::decode(hex_str)
+                .map_err(|e| anyhow::anyhow!("parse max_target hex {hex_str:?}: {e}"))?;
+            let mut b = [0u8; 32];
+            b.copy_from_slice(&v);
+            if b.iter().all(|&x| x == 0) {
+                anyhow::bail!("max_target must be non-zero");
+            }
+            return Ok(Self(b));
+        }
+        let n: u32 = s.parse().map_err(|e| {
+            anyhow::anyhow!(
+                "max_target must be an exponent (e.g. 252 or 2^252) or 64 hex chars, got {s:?}: {e}"
+            )
+        })?;
+        Self::pow2(n)
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    /// `Some(n)` iff the value is exactly `2^n`.
+    pub fn log2_exact(&self) -> Option<u32> {
+        let mut found = None;
+        for (i, &byte) in self.0.iter().enumerate() {
+            if byte == 0 {
+                continue;
+            }
+            if found.is_some() || !byte.is_power_of_two() {
+                return None;
+            }
+            found = Some((31 - i as u32) * 8 + byte.trailing_zeros());
+        }
+        found
+    }
+}
+
+impl Default for MaxTarget {
+    /// 2^244 (`DEFAULT_LOG2`): byte[1] = 0x10.
+    fn default() -> Self {
+        Self::pow2(Self::DEFAULT_LOG2).expect("DEFAULT_LOG2 is within 1..=255")
+    }
+}
+
+impl std::fmt::Display for MaxTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.log2_exact() {
+            Some(n) => write!(f, "2^{n}"),
+            None => write!(f, "0x{}", hex::encode(self.0)),
+        }
+    }
+}
+
+/// log2 of the expected hashes per share, `2^256 / target`. Independent of
+/// any network's max_target, so it stays correct even if `MAX_TARGET` is
+/// mis-set.
+pub fn share_work_log2(target: &[u8; 32]) -> f64 {
+    let t = target.iter().fold(0f64, |acc, &b| acc * 256.0 + b as f64);
+    if t <= 0.0 {
+        return 256.0;
+    }
+    256.0 - t.log2()
+}
+
+/// One-line description of a share target for the worker's logs: the
+/// difficulty against the configured network ceiling, the raw target, the
+/// network-independent work per share, and the ceiling actually used.
+pub fn describe_share_target(target: &[u8; 32], max_target: &MaxTarget) -> String {
+    format!(
+        "share_difficulty={} share_target={} share_work=2^{:.2} hashes \
+         (vs max_target={}; distinct from header_bits)",
+        difficulty_vs_max_target(target, max_target.as_bytes()),
+        hex::encode(target),
+        share_work_log2(target),
+        max_target,
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{difficulty_vs_2_240, Job, MAX_TARGET_2_240};
+    use super::{describe_share_target, difficulty_vs_max_target, share_work_log2, Job, MaxTarget};
 
     fn sample_snph(job_id: u32, prev_byte: u8) -> Vec<u8> {
         let mut data = vec![0u8; 52];
@@ -457,12 +570,139 @@ mod tests {
 
     #[test]
     fn share_difficulty_vs_2_240_known_values() {
-        assert_eq!(difficulty_vs_2_240(&MAX_TARGET_2_240), 1);
+        // Regression for the old hardcoded ceiling, now an explicit argument.
+        let m240 = MaxTarget::pow2(240).unwrap();
+        assert_eq!(difficulty_vs_max_target(m240.as_bytes(), m240.as_bytes()), 1);
         // 2^234 = 2^240 / 64
         let mut t64 = [0u8; 32];
         t64[2] = 0x04;
-        assert_eq!(difficulty_vs_2_240(&t64), 64);
+        assert_eq!(difficulty_vs_max_target(&t64, m240.as_bytes()), 64);
         // Soft all-ones target → difficulty 1
-        assert_eq!(difficulty_vs_2_240(&[0xff; 32]), 1);
+        assert_eq!(difficulty_vs_max_target(&[0xff; 32], m240.as_bytes()), 1);
+    }
+
+    // ── Network max_target (R2a, Nov 18 2026) ────────────────────────────
+    // The pool builds share targets as `max_target / D` from the chain's
+    // genesis `beacon.max_target` (Fast 2^252, heavy 2^248, devnet/testnets
+    // 2^244). The worker must divide by the same ceiling to report D.
+
+    /// Exact big-endian `num / d` (long division), mirroring the pool's
+    /// `divide_u256_by_u64` used by `difficulty_to_nbits_with_max_target`.
+    fn div_u256_be(num: &[u8; 32], d: u64) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        let mut rem: u128 = 0;
+        for i in 0..32 {
+            let cur = (rem << 8) | num[i] as u128;
+            out[i] = (cur / d as u128) as u8;
+            rem = cur % d as u128;
+        }
+        out
+    }
+
+    #[test]
+    fn max_target_pow2_bytes_match_network_ceilings() {
+        let mut m240 = [0u8; 32];
+        m240[1] = 0x01;
+        let mut m244 = [0u8; 32];
+        m244[1] = 0x10; // GENESIS_MAX_TARGET_CPU / devnet
+        let mut m248 = [0u8; 32];
+        m248[0] = 0x01;
+        let mut m252 = [0u8; 32];
+        m252[0] = 0x10;
+        assert_eq!(MaxTarget::pow2(240).unwrap().as_bytes(), &m240);
+        assert_eq!(MaxTarget::pow2(244).unwrap().as_bytes(), &m244);
+        assert_eq!(MaxTarget::pow2(248).unwrap().as_bytes(), &m248);
+        assert_eq!(MaxTarget::pow2(252).unwrap().as_bytes(), &m252);
+        assert_eq!(MaxTarget::default(), MaxTarget::pow2(MaxTarget::DEFAULT_LOG2).unwrap());
+        assert_eq!(MaxTarget::DEFAULT_LOG2, 244);
+    }
+
+    #[test]
+    fn max_target_parse_and_display() {
+        let m252 = MaxTarget::pow2(252).unwrap();
+        assert_eq!(MaxTarget::parse("252").unwrap(), m252);
+        assert_eq!(MaxTarget::parse("2^252").unwrap(), m252);
+        assert_eq!(MaxTarget::parse(" 2^252 ").unwrap(), m252);
+        assert_eq!(
+            MaxTarget::parse("0010000000000000000000000000000000000000000000000000000000000000").unwrap(),
+            MaxTarget::pow2(244).unwrap()
+        );
+        assert_eq!(
+            MaxTarget::parse("0x0100000000000000000000000000000000000000000000000000000000000000").unwrap(),
+            MaxTarget::pow2(248).unwrap()
+        );
+        assert!(MaxTarget::parse("0").is_err());
+        assert!(MaxTarget::parse("256").is_err());
+        assert!(MaxTarget::parse("abc").is_err());
+        assert!(MaxTarget::parse(&"0".repeat(64)).is_err());
+        assert_eq!(m252.to_string(), "2^252");
+        assert_eq!(m252.log2_exact(), Some(252));
+        let mut odd = [0u8; 32];
+        odd[1] = 0x30;
+        let odd = MaxTarget::parse(&hex::encode(odd)).unwrap();
+        assert_eq!(odd.log2_exact(), None);
+        assert!(odd.to_string().starts_with("0x0030"));
+    }
+
+    #[test]
+    fn share_difficulty_divides_by_network_max_target_fast_2_252() {
+        let max = MaxTarget::pow2(252).unwrap();
+        for d in [1u64, 64, 1015, 4062, 16_250, 65_000, 250_000] {
+            let target = div_u256_be(max.as_bytes(), d);
+            assert_eq!(
+                difficulty_vs_max_target(&target, max.as_bytes()),
+                d,
+                "target = 2^252 / {d} must read back as D={d}"
+            );
+        }
+    }
+
+    #[test]
+    fn share_difficulty_divides_by_network_max_target_heavy_and_devnet() {
+        let m248 = MaxTarget::pow2(248).unwrap();
+        let m244 = MaxTarget::pow2(244).unwrap();
+        for d in [128u64, 1015, 65_000] {
+            assert_eq!(difficulty_vs_max_target(&div_u256_be(m248.as_bytes(), d), m248.as_bytes()), d);
+            assert_eq!(difficulty_vs_max_target(&div_u256_be(m244.as_bytes(), d), m244.as_bytes()), d);
+        }
+    }
+
+    /// The live share target Kameniar sent in R2a (Fast, genesis D 65,000,
+    /// asserted_s = 2 → 65,000 / 4), copied from A.log's low-difficulty lines.
+    #[test]
+    fn r2a_observed_pool_target_reads_as_d_16250_on_fast() {
+        let v = hex::decode("000040871ae04591a8f9cb010a2d4edd1ef8d906656449fae5501fc27f3a623c").unwrap();
+        let mut t = [0u8; 32];
+        t.copy_from_slice(&v);
+        assert_eq!(difficulty_vs_max_target(&t, MaxTarget::pow2(252).unwrap().as_bytes()), 16_250);
+        assert_eq!(difficulty_vs_max_target(&t, MaxTarget::pow2(244).unwrap().as_bytes()), 63);
+        assert!((share_work_log2(&t) - 17.988).abs() < 0.01);
+    }
+
+    #[test]
+    fn describe_share_target_shows_actual_max_target() {
+        let max = MaxTarget::pow2(252).unwrap();
+        let target = div_u256_be(max.as_bytes(), 1015);
+        let line = describe_share_target(&target, &max);
+        assert!(line.contains("max_target=2^252"), "{line}");
+        assert!(!line.contains("2^240"), "{line}");
+        assert!(line.contains("share_difficulty=1015 "), "{line}");
+        assert!(line.contains(&format!("share_target={}", hex::encode(target))), "{line}");
+    }
+
+    #[test]
+    fn job_share_difficulty_uses_given_max_target() {
+        let max = MaxTarget::pow2(252).unwrap();
+        let mut job = Job::default();
+        job.target = div_u256_be(max.as_bytes(), 1015);
+        assert_eq!(job.share_difficulty(&max), 1015);
+        assert_eq!(job.share_difficulty(&MaxTarget::pow2(244).unwrap()), 3);
+    }
+
+    #[test]
+    fn share_work_log2_is_network_independent() {
+        assert!((share_work_log2(MaxTarget::pow2(252).unwrap().as_bytes()) - 4.0).abs() < 1e-9);
+        assert!((share_work_log2(MaxTarget::pow2(244).unwrap().as_bytes()) - 12.0).abs() < 1e-9);
+        assert_eq!(share_work_log2(&[0u8; 32]), 256.0);
     }
 }

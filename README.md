@@ -21,17 +21,16 @@ Blocks below contain **no `#` comments** — default macOS zsh often has interac
 
 **macOS Intel (or Rosetta):**
 
-After `file`, expect `Mach-O 64-bit executable x86_64`. Smoke should print `Connecting to 127.0.0.1:1` then `Connection refused` (no live pool). Uses background + `sleep`/`kill` so stock macOS needs no GNU `timeout`.
+After `file`, expect `Mach-O 64-bit executable x86_64`. Smoke should print `Connecting to 127.0.0.1:1` then `Connection refused` (no live pool). Uses background + `sleep`/`kill` so stock macOS needs no GNU `timeout`. Do **not** set `WALLET_ADDRESS` here — the all-`a` placeholder is refused so it cannot be left mining by mistake.
 
 ```bash
-curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.0-testnet-R1/stratum-worker-darwin-x86_64
-curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.0-testnet-R1/stratum-worker-darwin-x86_64.sha256
+curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.1-testnet-R1/stratum-worker-darwin-x86_64
+curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.1-testnet-R1/stratum-worker-darwin-x86_64.sha256
 shasum -a 256 -c stratum-worker-darwin-x86_64.sha256
 chmod +x stratum-worker-darwin-x86_64
 BIN=./stratum-worker-darwin-x86_64
 file "$BIN"
 POOL_ENDPOINT=127.0.0.1:1 \
-WALLET_ADDRESS=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
 WORKER_NAME=smoke RUST_LOG=info \
   "$BIN" &
 SMOKE_PID=$!
@@ -45,14 +44,13 @@ wait "$SMOKE_PID" 2>/dev/null || true
 After `file`, expect `ELF 64-bit LSB executable, x86-64`. Same smoke behaviour as macOS.
 
 ```bash
-curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.0-testnet-R1/stratum-worker-linux-x86_64
-curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.0-testnet-R1/stratum-worker-linux-x86_64.sha256
+curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.1-testnet-R1/stratum-worker-linux-x86_64
+curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.1-testnet-R1/stratum-worker-linux-x86_64.sha256
 sha256sum -c stratum-worker-linux-x86_64.sha256
 chmod +x stratum-worker-linux-x86_64
 BIN=./stratum-worker-linux-x86_64
 file "$BIN"
 POOL_ENDPOINT=127.0.0.1:1 \
-WALLET_ADDRESS=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
 WORKER_NAME=smoke RUST_LOG=info \
   "$BIN" &
 SMOKE_PID=$!
@@ -70,10 +68,12 @@ You need a value like `HOST:3436` (TCP). This is **not** an `http://` URL.
 
 ### 3. Mine against the published pool
 
-`WALLET_ADDRESS` is a 32-byte recipient (`0x` + 64 hex). The pool pays that wallet when the round enables `coinbase_pays_worker_wallet`. Replace `HOST:3436` with the published endpoint. Optional `MAX_TARGET=248` matches CPU named-net share display (does not change PoW search). `THREADS` defaults to all CPUs if omitted.
+`WALLET_ADDRESS` is a 32-byte recipient (`0x` + 64 hex) — use your Filament / portal address, not the smoke placeholder. The pool pays that wallet when the round enables `coinbase_pays_worker_wallet`. Replace `HOST:3436` with the published endpoint. Optional `MAX_TARGET=248` matches CPU named-net share display (does not change PoW search). `THREADS` defaults to all CPUs if omitted.
+
+In the same shell (or any new terminal after `cd` to the download dir and `BIN=./stratum-worker-…`):
 
 ```bash
-export WALLET_ADDRESS=0x$(openssl rand -hex 32)
+export WALLET_ADDRESS=0xYOUR_64_HEX_RECIPIENT
 export POOL_ENDPOINT=HOST:3436
 export WORKER_NAME=laptop-1
 export THREADS=2
@@ -83,6 +83,8 @@ export MAX_TARGET=248
 
 "$BIN"
 ```
+
+To change only the wallet later in that shell: `export WALLET_ADDRESS=0x…` then run `"$BIN"` again.
 
 Healthy startup looks like:
 
@@ -113,7 +115,7 @@ Prefer building in a VM/container you control if you do not trust a prebuilt bin
 
 | Item | State |
 |------|--------|
-| GitHub Releases | [`v0.1.0-testnet-R1`](https://github.com/IShyshatskyi/stratum-worker-testnet/releases/tag/v0.1.0-testnet-R1) — `darwin-x86_64`, `linux-x86_64` (+ `.sha256`) |
+| GitHub Releases | [`v0.1.1-testnet-R1`](https://github.com/IShyshatskyi/stratum-worker-testnet/releases/tag/v0.1.1-testnet-R1) — `darwin-x86_64`, `linux-x86_64` (+ `.sha256`) |
 | Pool endpoint | [Testnet](https://heaviest-chain.netlify.app/Testnet.html#mine) when a round is live; developer shadow on [Devnet](https://heaviest-chain.netlify.app/Devnet.html#mine) |
 | Sync from private monorepo | `./scripts/sync_stratum_worker_public.sh` (maintainers) |
 

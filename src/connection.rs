@@ -43,7 +43,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
-use crate::job::Job;
+use crate::job::{describe_share_target, Job, MaxTarget};
 use crate::sv2_codec::{
     decode_frame, open_channel_frame, parse_open_channel_success, setup_connection_frame,
     submit_shares_frame, MSG_NEW_MINING_JOB, MSG_OPEN_STANDARD_MINING_CHANNEL_SUCCESS,
@@ -120,6 +120,7 @@ fn apply_frame_to_job(
     msg_type: u8,
     data: &[u8],
     extranonce_prefix: &[u8; 4],
+    max_target: &MaxTarget,
 ) -> anyhow::Result<bool> {
     match msg_type {
         MSG_NEW_MINING_JOB => {
@@ -135,10 +136,8 @@ fn apply_frame_to_job(
                 if new_target != job.target {
                     job.target = new_target;
                     log::info!(
-                        "SetTarget — share_difficulty={} share_target={} \
-                         (vs max_target=2^240; distinct from header_bits)",
-                        job.share_difficulty(),
-                        job.share_target_hex(),
+                        "SetTarget — {}",
+                        describe_share_target(&job.target, max_target),
                     );
                 }
             }
@@ -199,6 +198,7 @@ impl StratumConnection {
         addr:          SocketAddr,
         _server_pubkey: &[u8; 32],
         worker_name:   &str,
+        max_target:    MaxTarget,
     ) -> anyhow::Result<(Self, JobWatcher)> {
         let mut stream = TcpStream::connect(addr)
             .await
@@ -278,15 +278,13 @@ impl StratumConnection {
             // instead of continuing toward the pool's actual difficulty.
             job.target = pool_target;
             log::info!(
-                "OpenChannel.Success target — share_difficulty={} share_target={} \
-                 (vs max_target=2^240; distinct from header_bits)",
-                job.share_difficulty(),
-                job.share_target_hex(),
+                "OpenChannel.Success target — {}",
+                describe_share_target(&job.target, &max_target),
             );
             loop {
                 match reader.recv_frame().await {
                     Ok((_ext, msg_type, data)) => {
-                        match apply_frame_to_job(&mut job, msg_type, &data, &extranonce_prefix) {
+                        match apply_frame_to_job(&mut job, msg_type, &data, &extranonce_prefix, &max_target) {
                             Ok(true) => {
                                 if job_tx.send(job.clone()).is_err() {
                                     break; // no receivers left — session ending
@@ -349,4 +347,95 @@ async fn read_noise_frame(stream: &mut TcpStream) -> anyhow::Result<Vec<u8>> {
     let mut buf = vec![0u8; len];
     stream.read_exact(&mut buf).await?;
     Ok(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::job::MaxTarget;
+
+    const PREFIX: [u8; 4] = [1, 0, 0, 0];
+
+    fn snph(job_id: u32) -> Vec<u8> {
+        let mut d = vec![0u8; 52];
+        d[4..8].copy_from_slice(&job_id.to_le_bytes());
+        d[40..44].copy_from_slice(&1_700_000_000u32.to_le_bytes());
+        d[44..48].copy_from_slice(&0x0300_0040u32.to_le_bytes());
+        d
+    }
+
+    fn nmj(job_id: u32) -> Vec<u8> {
+        let mut d = Vec::new();
+        d.extend_from_slice(&0u32.to_le_bytes());
+        d.extend_from_slice(&job_id.to_le_bytes());
+        d.push(0);
+        d.extend_from_slice(&1u32.to_le_bytes());
+        d.push(0);
+        d.push(0);
+        d.push(0);
+        d.extend_from_slice(&[0xAA; 32]);
+        d.push(0);
+        d
+    }
+
+    fn set_target(t: [u8; 32]) -> Vec<u8> {
+        let mut d = vec![0u8; 4];
+        d.extend_from_slice(&t);
+        d
+    }
+
+    fn target(first: u8) -> [u8; 32] {
+        let mut t = [0u8; 32];
+        t[0] = first;
+        t
+    }
+
+    fn mt() -> MaxTarget {
+        MaxTarget::parse("252").expect("max target")
+    }
+
+    /// T-W2: the pool's order on a job push is SetTarget, SetNewPrevHash,
+    /// NewMiningJob. The first job the reader publishes must already carry
+    /// the new target, even though the job was not ready when SetTarget came.
+    #[test]
+    fn set_target_before_the_first_job_is_in_the_first_published_job() {
+        let mut job = Job::default();
+        job.extranonce_prefix = PREFIX;
+        job.target = target(0x08); // OpenChannel.Success target
+        let m = mt();
+        assert!(!apply_frame_to_job(&mut job, MSG_SET_TARGET, &set_target(target(0x02)), &PREFIX, &m).unwrap());
+        assert!(!apply_frame_to_job(&mut job, MSG_SET_NEW_PREV_HASH, &snph(1), &PREFIX, &m).unwrap());
+        assert!(apply_frame_to_job(&mut job, MSG_NEW_MINING_JOB, &nmj(1), &PREFIX, &m).unwrap());
+        assert_eq!(job.target, target(0x02), "the published first job must carry the pool's target");
+    }
+
+    /// A SetTarget that arrives while a job is ready is published at once
+    /// (the main loop sees it on its next poll, one batch later).
+    #[test]
+    fn set_target_on_a_ready_job_is_published_immediately() {
+        let mut job = Job::default();
+        job.extranonce_prefix = PREFIX;
+        job.target = target(0x08);
+        let m = mt();
+        apply_frame_to_job(&mut job, MSG_SET_NEW_PREV_HASH, &snph(1), &PREFIX, &m).unwrap();
+        assert!(apply_frame_to_job(&mut job, MSG_NEW_MINING_JOB, &nmj(1), &PREFIX, &m).unwrap());
+        assert!(apply_frame_to_job(&mut job, MSG_SET_TARGET, &set_target(target(0x02)), &PREFIX, &m).unwrap());
+        assert_eq!(job.target, target(0x02));
+    }
+
+    /// The following job (heartbeat or a new job id) keeps the target.
+    #[test]
+    fn a_later_job_keeps_the_target_set_before_it() {
+        let mut job = Job::default();
+        job.extranonce_prefix = PREFIX;
+        job.target = target(0x08);
+        let m = mt();
+        apply_frame_to_job(&mut job, MSG_SET_TARGET, &set_target(target(0x02)), &PREFIX, &m).unwrap();
+        apply_frame_to_job(&mut job, MSG_SET_NEW_PREV_HASH, &snph(1), &PREFIX, &m).unwrap();
+        apply_frame_to_job(&mut job, MSG_NEW_MINING_JOB, &nmj(1), &PREFIX, &m).unwrap();
+        apply_frame_to_job(&mut job, MSG_SET_NEW_PREV_HASH, &snph(2), &PREFIX, &m).unwrap();
+        apply_frame_to_job(&mut job, MSG_NEW_MINING_JOB, &nmj(2), &PREFIX, &m).unwrap();
+        assert_eq!(job.job_id, 2);
+        assert_eq!(job.target, target(0x02));
+    }
 }
