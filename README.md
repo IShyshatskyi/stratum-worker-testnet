@@ -17,6 +17,8 @@ Run every step in the **same directory**. The `.sha256` files name the binary be
 
 **macOS Intel (or Rosetta):**
 
+Paste the **whole** block (download through smoke). Stopping after `shasum …: OK` is not enough — the smoke lines prove the binary runs.
+
 ```bash
 curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.0-testnet-R1/stratum-worker-darwin-x86_64
 curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.0-testnet-R1/stratum-worker-darwin-x86_64.sha256
@@ -26,12 +28,16 @@ BIN=./stratum-worker-darwin-x86_64
 file "$BIN"
 # Expect: Mach-O 64-bit executable x86_64
 
-# Smoke-test (no live pool needed). Expect "Connecting to 127.0.0.1:1" then connection refused; exit 124 from timeout is OK.
+# Smoke (no pool). Expect "Connecting to 127.0.0.1:1" then Connection refused.
+# Portable: does not need GNU timeout / brew coreutils.
 POOL_ENDPOINT=127.0.0.1:1 \
 WALLET_ADDRESS=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
-WORKER_NAME=smoke \
-RUST_LOG=info \
-  timeout 3 "$BIN" || test $? -eq 124
+WORKER_NAME=smoke RUST_LOG=info \
+  "$BIN" &
+SMOKE_PID=$!
+sleep 2
+kill "$SMOKE_PID" 2>/dev/null || true
+wait "$SMOKE_PID" 2>/dev/null || true
 ```
 
 **Linux x86_64:**
@@ -47,12 +53,13 @@ file "$BIN"
 
 POOL_ENDPOINT=127.0.0.1:1 \
 WALLET_ADDRESS=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
-WORKER_NAME=smoke \
-RUST_LOG=info \
-  timeout 3 "$BIN" || test $? -eq 124
+WORKER_NAME=smoke RUST_LOG=info \
+  "$BIN" &
+SMOKE_PID=$!
+sleep 2
+kill "$SMOKE_PID" 2>/dev/null || true
+wait "$SMOKE_PID" 2>/dev/null || true
 ```
-
-If `timeout` is missing on macOS: `brew install coreutils` and use `gtimeout`, or stop the process with Ctrl-C after you see `Connecting to 127.0.0.1:1`.
 
 ### 2. Get a pool endpoint
 
