@@ -11,18 +11,9 @@ worker that connects to a published HCRN / Heaviest Chain Rule pool.
 
 Works on **macOS x86_64** and **Linux x86_64** (Apple Silicon: use Rosetta, a Linux VM, or build from source).
 
-### 1. Get a pool endpoint
+Run every step in the **same directory**. The `.sha256` files name the binary beside them (not under `/tmp`).
 
-- **Public Testnet** (when announced): [Testnet → Mine](https://heaviest-chain.netlify.app/Testnet.html#mine)
-- **Developer shadow** (gated): [Devnet → Mine](https://heaviest-chain.netlify.app/Devnet.html#mine) — unlock with the team token; Stratum host:port is listed there
-
-You need a value like `HOST:3336` (TCP). This is **not** an `http://` URL.
-
-### 2. Download the Release binary
-
-Copy **the whole block** (URL is inline — no `$BASE` to set first).
-
-The `.sha256` files name the binary **in the current directory** (not `/tmp/...`). Run the curls and `shasum`/`sha256sum` in the same folder.
+### 1. Download, verify, and smoke-test the binary
 
 **macOS Intel (or Rosetta):**
 
@@ -32,6 +23,15 @@ curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/do
 shasum -a 256 -c stratum-worker-darwin-x86_64.sha256
 chmod +x stratum-worker-darwin-x86_64
 BIN=./stratum-worker-darwin-x86_64
+file "$BIN"
+# Expect: Mach-O 64-bit executable x86_64
+
+# Smoke-test (no live pool needed). Expect "Connecting to 127.0.0.1:1" then connection refused; exit 124 from timeout is OK.
+POOL_ENDPOINT=127.0.0.1:1 \
+WALLET_ADDRESS=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+WORKER_NAME=smoke \
+RUST_LOG=info \
+  timeout 3 "$BIN" || test $? -eq 124
 ```
 
 **Linux x86_64:**
@@ -42,19 +42,39 @@ curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/do
 sha256sum -c stratum-worker-linux-x86_64.sha256
 chmod +x stratum-worker-linux-x86_64
 BIN=./stratum-worker-linux-x86_64
+file "$BIN"
+# Expect: ELF 64-bit LSB executable, x86-64
+
+POOL_ENDPOINT=127.0.0.1:1 \
+WALLET_ADDRESS=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+WORKER_NAME=smoke \
+RUST_LOG=info \
+  timeout 3 "$BIN" || test $? -eq 124
 ```
 
-### 3. Configure and run
+If `timeout` is missing on macOS: `brew install coreutils` and use `gtimeout`, or stop the process with Ctrl-C after you see `Connecting to 127.0.0.1:1`.
+
+### 2. Get a pool endpoint
+
+- **Public Testnet** (when announced): [Testnet → Mine](https://heaviest-chain.netlify.app/Testnet.html#mine)
+- **Developer shadow** (gated): [Devnet → Mine](https://heaviest-chain.netlify.app/Devnet.html#mine) — unlock with the team token; Stratum host:port is listed there
+
+You need a value like `HOST:3436` (TCP). This is **not** an `http://` URL.
+
+### 3. Mine against the published pool
 
 ```bash
 # 32-byte recipient (0x + 64 hex). Pool pays this wallet when the round enables
 # coinbase_pays_worker_wallet.
-export WALLET_ADDRESS=0x$(openssl rand -hex 32)   # or paste your own
-export POOL_ENDPOINT=HOST:3336                     # from Testnet/Devnet page
+export WALLET_ADDRESS=0x$(openssl rand -hex 32)   # or paste your Filament / portal address
+export POOL_ENDPOINT=HOST:3436                     # from Testnet/Devnet page
 export WORKER_NAME=laptop-1
 export THREADS=2                                   # optional; default = all CPUs
 export LOG_INTERVAL_SECS=30
 export RUST_LOG=info
+# Optional: match the network's genesis max_target for share-difficulty display
+# (CPU named nets: 248). Does not change PoW search.
+export MAX_TARGET=248
 
 "$BIN"
 ```
@@ -62,7 +82,7 @@ export RUST_LOG=info
 Healthy startup looks like:
 
 ```text
-Connecting to HOST:3336 as worker '0x….laptop-1'
+Connecting to HOST:3436 as worker '0x….laptop-1'
 Connected — channel_id=…
 First job received — job_id=…
 {"hashrate_hps":…,"shares_submitted":…,"total_hashes":…}
@@ -76,7 +96,7 @@ Leave it running. Tip height on the published Keystone/explorer should advance w
 git clone https://github.com/IShyshatskyi/stratum-worker-testnet.git
 cd stratum-worker-testnet
 cargo build --release
-export POOL_ENDPOINT=HOST:3336
+export POOL_ENDPOINT=HOST:3436
 export WALLET_ADDRESS=0xYOUR_64_HEX_RECIPIENT
 export WORKER_NAME=rig-1
 ./target/release/stratum-worker
@@ -120,18 +140,13 @@ What `--apply` does:
 
 ## Releases
 
-**GitHub Releases for this product belong only on this repository.**  
-Missing assets for your OS means build from source — do **not** take miner binaries from Filament-testnet.
+Maintainers cut GitHub Release assets from a musl (Linux) / macOS Intel build of
+`tools/stratum-worker`. Generate checksums with **basename** paths so `shasum -c`
+works in the download directory:
 
-## Relation to other repos
+```bash
+shasum -a 256 stratum-worker-darwin-x86_64 | awk '{print $1"  stratum-worker-darwin-x86_64"}' \
+  > stratum-worker-darwin-x86_64.sha256
+```
 
-| Repo | Product |
-|------|---------|
-| [`filament-testnet`](https://github.com/IShyshatskyi/filament-testnet) | MMR light client |
-| **`stratum-worker-testnet`** (this repo) | Pool worker |
-| [`hcrn-ledger-app`](https://github.com/IShyshatskyi/hcrn-ledger-app) | Ledger Nano app |
-| Private monorepo `tools/stratum-worker/` | Upstream source of truth |
-
-## Licence
-
-MIT — see [`LICENSE`](LICENSE).
+Do **not** embed absolute paths such as `/tmp/...` in the `.sha256` files.
