@@ -15,9 +15,13 @@ Run every step in the **same directory**. The `.sha256` files name the binary be
 
 ### 1. Download, verify, and smoke-test the binary
 
+Paste the **whole** block (download through smoke). Stopping after `shasum …: OK` is not enough — the smoke lines prove the binary runs.
+
+Blocks below contain **no `#` comments** — default macOS zsh often has interactive comments off, so pasted `# … (…)` lines become commands and explode on parentheses.
+
 **macOS Intel (or Rosetta):**
 
-Paste the **whole** block (download through smoke). Stopping after `shasum …: OK` is not enough — the smoke lines prove the binary runs.
+After `file`, expect `Mach-O 64-bit executable x86_64`. Smoke should print `Connecting to 127.0.0.1:1` then `Connection refused` (no live pool). Uses background + `sleep`/`kill` so stock macOS needs no GNU `timeout`.
 
 ```bash
 curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.0-testnet-R1/stratum-worker-darwin-x86_64
@@ -26,10 +30,6 @@ shasum -a 256 -c stratum-worker-darwin-x86_64.sha256
 chmod +x stratum-worker-darwin-x86_64
 BIN=./stratum-worker-darwin-x86_64
 file "$BIN"
-# Expect: Mach-O 64-bit executable x86_64
-
-# Smoke (no pool). Expect "Connecting to 127.0.0.1:1" then Connection refused.
-# Portable: does not need GNU timeout / brew coreutils.
 POOL_ENDPOINT=127.0.0.1:1 \
 WALLET_ADDRESS=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
 WORKER_NAME=smoke RUST_LOG=info \
@@ -42,6 +42,8 @@ wait "$SMOKE_PID" 2>/dev/null || true
 
 **Linux x86_64:**
 
+After `file`, expect `ELF 64-bit LSB executable, x86-64`. Same smoke behaviour as macOS.
+
 ```bash
 curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.0-testnet-R1/stratum-worker-linux-x86_64
 curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.0-testnet-R1/stratum-worker-linux-x86_64.sha256
@@ -49,8 +51,6 @@ sha256sum -c stratum-worker-linux-x86_64.sha256
 chmod +x stratum-worker-linux-x86_64
 BIN=./stratum-worker-linux-x86_64
 file "$BIN"
-# Expect: ELF 64-bit LSB executable, x86-64
-
 POOL_ENDPOINT=127.0.0.1:1 \
 WALLET_ADDRESS=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
 WORKER_NAME=smoke RUST_LOG=info \
@@ -70,17 +70,15 @@ You need a value like `HOST:3436` (TCP). This is **not** an `http://` URL.
 
 ### 3. Mine against the published pool
 
+`WALLET_ADDRESS` is a 32-byte recipient (`0x` + 64 hex). The pool pays that wallet when the round enables `coinbase_pays_worker_wallet`. Replace `HOST:3436` with the published endpoint. Optional `MAX_TARGET=248` matches CPU named-net share display (does not change PoW search). `THREADS` defaults to all CPUs if omitted.
+
 ```bash
-# 32-byte recipient (0x + 64 hex). Pool pays this wallet when the round enables
-# coinbase_pays_worker_wallet.
-export WALLET_ADDRESS=0x$(openssl rand -hex 32)   # or paste your Filament / portal address
-export POOL_ENDPOINT=HOST:3436                     # from Testnet/Devnet page
+export WALLET_ADDRESS=0x$(openssl rand -hex 32)
+export POOL_ENDPOINT=HOST:3436
 export WORKER_NAME=laptop-1
-export THREADS=2                                   # optional; default = all CPUs
+export THREADS=2
 export LOG_INTERVAL_SECS=30
 export RUST_LOG=info
-# Optional: match the network's genesis max_target for share-difficulty display
-# (CPU named nets: 248). Does not change PoW search.
 export MAX_TARGET=248
 
 "$BIN"
