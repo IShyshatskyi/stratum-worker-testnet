@@ -64,17 +64,17 @@ wait "$SMOKE_PID" 2>/dev/null || true
 - **Public Testnet** (when announced): [Testnet → Mine](https://heaviest-chain.netlify.app/Testnet.html#mine)
 - **Developer shadow** (gated): [Devnet → Mine](https://heaviest-chain.netlify.app/Devnet.html#mine) — unlock with the team token; Stratum host:port is listed there
 
-You need a value like `HOST:3436` (TCP). This is **not** an `http://` URL.
+You need a real TCP `host:port` from the Testnet/Devnet Mine section (for private cells, often `<soak-a-ip>:3436`). This is **not** an `http://` URL. Do **not** paste the word `HOST` — that is a placeholder and the worker will reject it.
 
 ### 3. Mine against the published pool
 
-`WALLET_ADDRESS` is a 32-byte recipient (`0x` + 64 hex) — use your Filament / portal address, not the smoke placeholder. The pool pays that wallet when the round enables `coinbase_pays_worker_wallet`. Replace `HOST:3436` with the published endpoint. Optional `MAX_TARGET=248` matches CPU named-net share display (does not change PoW search). `THREADS` defaults to all CPUs if omitted.
+`WALLET_ADDRESS` is a 32-byte recipient (`0x` + 64 hex) — use your Filament / portal address, not the smoke placeholder. The pool pays that wallet when the round enables `coinbase_pays_worker_wallet`. Optional `MAX_TARGET=248` matches CPU named-net share display (does not change PoW search). `THREADS` defaults to all CPUs if omitted.
 
-In the same shell (or any new terminal after `cd` to the download dir and `BIN=./stratum-worker-…`):
+In the same shell (or any new terminal after `cd` to the download dir and `BIN=./stratum-worker-…`), set the published endpoint (example shape only — use the real IP/DNS from the Mine page):
 
 ```bash
 export WALLET_ADDRESS=0xYOUR_64_HEX_RECIPIENT
-export POOL_ENDPOINT=HOST:3436
+export POOL_ENDPOINT=203.0.113.10:3436
 export WORKER_NAME=laptop-1
 export THREADS=2
 export LOG_INTERVAL_SECS=30
@@ -89,7 +89,7 @@ To change only the wallet later in that shell: `export WALLET_ADDRESS=0x…` the
 Healthy startup looks like:
 
 ```text
-Connecting to HOST:3436 as worker '0x….laptop-1'
+Connecting to 203.0.113.10:3436 as worker '0x….laptop-1'
 Connected — channel_id=…
 First job received — job_id=…
 {"hashrate_hps":…,"shares_submitted":…,"total_hashes":…}
@@ -103,7 +103,7 @@ Leave it running. Tip height on the published Keystone/explorer should advance w
 git clone https://github.com/IShyshatskyi/stratum-worker-testnet.git
 cd stratum-worker-testnet
 cargo build --release
-export POOL_ENDPOINT=HOST:3436
+export POOL_ENDPOINT=203.0.113.10:3436
 export WALLET_ADDRESS=0xYOUR_64_HEX_RECIPIENT
 export WORKER_NAME=rig-1
 ./target/release/stratum-worker
