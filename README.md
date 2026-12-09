@@ -10,6 +10,7 @@ worker that connects to a published HCRN / Heaviest Chain Rule pool.
 ## Quick start (test the GitHub Release)
 
 Works on **macOS x86_64** and **Linux x86_64** (Apple Silicon: use Rosetta, a Linux VM, or build from source).
+The release also has **Linux aarch64**, **Android aarch64** (Termux) and **Windows x86_64** binaries.
 
 Run every step in the **same directory**. The `.sha256` files name the binary beside them (not under `/tmp`).
 
@@ -24,8 +25,8 @@ Blocks below contain **no `#` comments** — default macOS zsh often has interac
 After `file`, expect `Mach-O 64-bit executable x86_64`. Smoke should print `Connecting to 127.0.0.1:1` then `Connection refused` (no live pool). Uses background + `sleep`/`kill` so stock macOS needs no GNU `timeout`. Do **not** set `WALLET_ADDRESS` here — the all-`a` placeholder is refused so it cannot be left mining by mistake.
 
 ```bash
-curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.1-testnet-R1/stratum-worker-darwin-x86_64
-curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.1-testnet-R1/stratum-worker-darwin-x86_64.sha256
+curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.2-testnet-R1/stratum-worker-darwin-x86_64
+curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.2-testnet-R1/stratum-worker-darwin-x86_64.sha256
 shasum -a 256 -c stratum-worker-darwin-x86_64.sha256
 chmod +x stratum-worker-darwin-x86_64
 BIN=./stratum-worker-darwin-x86_64
@@ -44,8 +45,8 @@ wait "$SMOKE_PID" 2>/dev/null || true
 After `file`, expect `ELF 64-bit LSB executable, x86-64`. Same smoke behaviour as macOS.
 
 ```bash
-curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.1-testnet-R1/stratum-worker-linux-x86_64
-curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.1-testnet-R1/stratum-worker-linux-x86_64.sha256
+curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.2-testnet-R1/stratum-worker-linux-x86_64
+curl -fsSL -O https://github.com/IShyshatskyi/stratum-worker-testnet/releases/download/v0.1.2-testnet-R1/stratum-worker-linux-x86_64.sha256
 sha256sum -c stratum-worker-linux-x86_64.sha256
 chmod +x stratum-worker-linux-x86_64
 BIN=./stratum-worker-linux-x86_64
@@ -61,10 +62,10 @@ wait "$SMOKE_PID" 2>/dev/null || true
 
 ### 2. Get a pool endpoint
 
-- **Public Testnet** (when announced): [Testnet → Mine](https://heaviest-chain.netlify.app/Testnet.html#mine)
-- **Developer shadow** (gated): [Devnet → Mine](https://heaviest-chain.netlify.app/Devnet.html#mine) — unlock with the team token; Stratum host:port is listed there
+A pool endpoint exists only while a public test round is running. It is shown on the website
+([Testnet → Mine](https://hcrn.net/Testnet.html#mine)) and on the Mine card of the [testnet hub](https://portal.hcrn.net).
 
-You need a real TCP `host:port` from the Testnet/Devnet Mine section (for private cells, often `<soak-a-ip>:3436`). This is **not** an `http://` URL. Do **not** paste the word `HOST` — that is a placeholder and the worker will reject it.
+You need that real TCP `host:port`. This is **not** an `http://` URL. Do **not** paste the word `HOST` — that is a placeholder and the worker will reject it.
 
 ### 3. Mine against the published pool
 
@@ -115,8 +116,8 @@ Prefer building in a VM/container you control if you do not trust a prebuilt bin
 
 | Item | State |
 |------|--------|
-| GitHub Releases | [`v0.1.1-testnet-R1`](https://github.com/IShyshatskyi/stratum-worker-testnet/releases/tag/v0.1.1-testnet-R1) — `darwin-x86_64`, `linux-x86_64` (+ `.sha256`) |
-| Pool endpoint | [Testnet](https://heaviest-chain.netlify.app/Testnet.html#mine) when a round is live; developer shadow on [Devnet](https://heaviest-chain.netlify.app/Devnet.html#mine) |
+| GitHub Releases | [`v0.1.2-testnet-R1`](https://github.com/IShyshatskyi/stratum-worker-testnet/releases/tag/v0.1.2-testnet-R1) — `darwin-x86_64`, `linux-x86_64` (+ `.sha256`) |
+| Pool endpoint | [Testnet → Mine](https://hcrn.net/Testnet.html#mine) or the [testnet hub](https://portal.hcrn.net), while a round is live |
 | Sync from private monorepo | `./scripts/sync_stratum_worker_public.sh` (maintainers) |
 
 ## Sync from the private monorepo (maintainers)
