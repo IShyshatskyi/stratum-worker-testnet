@@ -65,13 +65,13 @@ wait "$SMOKE_PID" 2>/dev/null || true
 A pool endpoint exists only while a public test round is running. It is shown on the website
 ([Testnet → Mine](https://hcrn.net/Testnet.html#mine)) and on the Mine card of the [testnet hub](https://portal.hcrn.net).
 
-You need that real TCP `host:port`. This is **not** an `http://` URL. Do **not** paste the word `HOST` — that is a placeholder and the worker will reject it.
+You need that real TCP address as a literal `IP:port` (IPv4 such as `203.0.113.10:3436`, or bracketed IPv6 such as `[2001:db8::1]:3436`). `POOL_ENDPOINT` must be `IP:port`; DNS hostnames are rejected. This is **not** an `http://` URL. Do **not** paste the word `HOST` — that is a placeholder and the worker will reject it.
 
 ### 3. Mine against the published pool
 
 `WALLET_ADDRESS` is a 32-byte recipient (`0x` + 64 hex) — use your Filament / portal address, not the smoke placeholder. The pool pays that wallet when the round enables `coinbase_pays_worker_wallet`. Optional `MAX_TARGET=248` matches CPU named-net share display (does not change PoW search). `THREADS` defaults to all CPUs if omitted.
 
-In the same shell (or any new terminal after `cd` to the download dir and `BIN=./stratum-worker-…`), set the published endpoint (example shape only — use the real IP/DNS from the Mine page):
+In the same shell (or any new terminal after `cd` to the download dir and `BIN=./stratum-worker-…`), set the published endpoint (example shape only — use the real literal `IP:port` from the Mine page; DNS hostnames are rejected):
 
 ```bash
 export WALLET_ADDRESS=0xYOUR_64_HEX_RECIPIENT
